@@ -116,9 +116,14 @@ const (
 	ES256 = SignatureAlgorithm("ES256") // ECDSA using P-256 and SHA-256
 	ES384 = SignatureAlgorithm("ES384") // ECDSA using P-384 and SHA-384
 	ES512 = SignatureAlgorithm("ES512") // ECDSA using P-521 and SHA-512
-	PS256 = SignatureAlgorithm("PS256") // RSASSA-PSS using SHA256 and MGF1-SHA256
-	PS384 = SignatureAlgorithm("PS384") // RSASSA-PSS using SHA384 and MGF1-SHA384
-	PS512 = SignatureAlgorithm("PS512") // RSASSA-PSS using SHA512 and MGF1-SHA512
+
+	// ML-DSA-65 (FIPS 204) used as a JWS signature algorithm. Not in any
+	// registered IANA JOSE registry yet; this fork carries it for early
+	// PQ PKI experimentation. Corresponds to kty="AKP", alg="ML-DSA-65".
+	MLDSA65 = SignatureAlgorithm("ML-DSA-65")
+	PS256   = SignatureAlgorithm("PS256") // RSASSA-PSS using SHA256 and MGF1-SHA256
+	PS384   = SignatureAlgorithm("PS384") // RSASSA-PSS using SHA384 and MGF1-SHA384
+	PS512   = SignatureAlgorithm("PS512") // RSASSA-PSS using SHA512 and MGF1-SHA512
 )
 
 // Content encryption algorithms
