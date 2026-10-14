@@ -198,6 +198,9 @@ func newVerifier(verificationKey interface{}) (payloadVerifier, error) {
 			publicKey: verificationKey,
 		}, nil
 	case *mldsa65.PublicKey:
+		if verificationKey == nil {
+			return nil, errInvalidVerificationKey
+		}
 		return &mldsa65Verifier{publicKey: verificationKey}, nil
 	case *rsa.PublicKey:
 		if verificationKey == nil {

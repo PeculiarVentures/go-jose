@@ -98,3 +98,40 @@ func contains(hay, needle []byte) bool {
 	}
 	return false
 }
+
+// TestMLDSA65_RejectsTypedNilKey checks that a typed nil ML-DSA-65 public
+// key is refused at verify time, as for the other key types.
+func TestMLDSA65_RejectsTypedNilKey(t *testing.T) {
+	pub, priv, err := mldsa65.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = pub
+	signer, err := NewSigner(SigningKey{Algorithm: MLDSA65, Key: priv}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	obj, err := signer.Sign([]byte("payload"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var nilKey *mldsa65.PublicKey
+	if _, err := obj.Verify(nilKey); err == nil {
+		t.Fatal("a typed nil ML-DSA-65 public key verified a signature")
+	}
+}
+
+// TestMLDSA65_RejectsMalformedJWK checks that an AKP JWK whose key does not
+// decode is an error rather than a key.
+func TestMLDSA65_RejectsMalformedJWK(t *testing.T) {
+	for name, raw := range map[string]string{
+		"short pub":  `{"kty":"AKP","alg":"ML-DSA-65","pub":"AAAA"}`,
+		"short priv": `{"kty":"AKP","alg":"ML-DSA-65","pub":"AAAA","priv":"AAAA"}`,
+		"no pub":     `{"kty":"AKP","alg":"ML-DSA-65"}`,
+	} {
+		var k JSONWebKey
+		if err := json.Unmarshal([]byte(raw), &k); err == nil {
+			t.Errorf("%s: parsed as %T", name, k.Key)
+		}
+	}
+}
