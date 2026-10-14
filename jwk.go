@@ -22,6 +22,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rsa"
 	"crypto/sha1"
 	"crypto/sha256"
@@ -35,7 +36,6 @@ import (
 	"reflect"
 	"strings"
 
-	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"github.com/go-jose/go-jose/v4/json"
 )
 
@@ -124,10 +124,10 @@ func (k JSONWebKey) MarshalJSON() ([]byte, error) {
 		raw, err = fromEcPrivateKey(key)
 	case *rsa.PrivateKey:
 		raw, err = fromRsaPrivateKey(key)
-	case *mldsa65.PublicKey:
-		raw, err = fromMLDSA65PublicKey(key)
-	case *mldsa65.PrivateKey:
-		raw, err = fromMLDSA65PrivateKey(key)
+	case *mldsa.PublicKey:
+		raw, err = fromMLDSAPublicKey(key)
+	case *mldsa.PrivateKey:
+		raw, err = fromMLDSAPrivateKey(key)
 	case []byte:
 		raw, err = fromSymmetricKey(key)
 	default:
@@ -276,23 +276,27 @@ func (k *JSONWebKey) UnmarshalJSON(data []byte) (err error) {
 			}
 		}
 	case "AKP":
-		// Algorithmic Key Pair (PQ signatures). Only ML-DSA-65 is
-		// supported in this fork; other AKP algorithms fall through
-		// to ErrUnsupportedKeyType so unrecognized values are not
-		// silently accepted.
-		if raw.Alg == string(MLDSA65) {
+		// Algorithmic Key Pair (PQ signatures, RFC 9964). ML-DSA-44,
+		// ML-DSA-65 and ML-DSA-87 are supported; other AKP algorithms
+		// fall through to ErrUnsupportedKeyType so unrecognized values
+		// are not silently accepted.
+		if _, ok := mldsaParametersForAlg(raw.Alg); ok {
 			if raw.Priv != nil {
-				key, err = raw.mldsa65PrivateKey()
+				var priv *mldsa.PrivateKey
+				priv, err = raw.mldsaPrivateKey()
 				if err != nil {
 					return err
 				}
-				keyPub = key.(*mldsa65.PrivateKey).Public()
+				key = priv
+				keyPub = priv.Public()
 			} else {
-				key, err = raw.mldsa65PublicKey()
+				var pub *mldsa.PublicKey
+				pub, err = raw.mldsaPublicKey()
 				if err != nil {
 					return err
 				}
-				keyPub = key
+				key = pub
+				keyPub = pub
 			}
 		}
 	case "":
@@ -453,19 +457,6 @@ func edThumbprintInput(ed ed25519.PublicKey) (string, error) {
 		newFixedSizeBuffer(ed, ed25519.PublicKeySize).base64()), nil
 }
 
-// mldsa65ThumbprintInput returns the canonical AKP thumbprint input
-// for an ML-DSA-65 public key.
-func mldsa65ThumbprintInput(pub *mldsa65.PublicKey) (string, error) {
-	if pub == nil {
-		return "", errors.New("go-jose/go-jose: nil ML-DSA-65 public key")
-	}
-	raw, err := pub.MarshalBinary()
-	if err != nil {
-		return "", fmt.Errorf("go-jose/go-jose: marshal ML-DSA-65 public key: %w", err)
-	}
-	return fmt.Sprintf(akpThumbprintTemplate, string(MLDSA65), newBuffer(raw).base64()), nil
-}
-
 // Thumbprint computes the JWK Thumbprint of a key using the
 // indicated hash algorithm.
 func (k *JSONWebKey) Thumbprint(hash crypto.Hash) ([]byte, error) {
@@ -484,11 +475,10 @@ func (k *JSONWebKey) Thumbprint(hash crypto.Hash) ([]byte, error) {
 		input, err = rsaThumbprintInput(key.N, key.E)
 	case ed25519.PrivateKey:
 		input, err = edThumbprintInput(ed25519.PublicKey(key[32:]))
-	case *mldsa65.PublicKey:
-		input, err = mldsa65ThumbprintInput(key)
-	case *mldsa65.PrivateKey:
-		pub, _ := key.Public().(*mldsa65.PublicKey)
-		input, err = mldsa65ThumbprintInput(pub)
+	case *mldsa.PublicKey:
+		input, err = mldsaThumbprintInput(key)
+	case *mldsa.PrivateKey:
+		input, err = mldsaThumbprintInput(key.PublicKey())
 	case OpaqueSigner:
 		return key.Public().Thumbprint(hash)
 	default:
@@ -507,7 +497,7 @@ func (k *JSONWebKey) Thumbprint(hash crypto.Hash) ([]byte, error) {
 // IsPublic returns true if the JWK represents a public key (not symmetric, not private).
 func (k *JSONWebKey) IsPublic() bool {
 	switch k.Key.(type) {
-	case *ecdsa.PublicKey, *rsa.PublicKey, ed25519.PublicKey, *mldsa65.PublicKey:
+	case *ecdsa.PublicKey, *rsa.PublicKey, ed25519.PublicKey, *mldsa.PublicKey:
 		return true
 	default:
 		return false
@@ -527,7 +517,7 @@ func (k *JSONWebKey) Public() JSONWebKey {
 		ret.Key = key.Public()
 	case ed25519.PrivateKey:
 		ret.Key = key.Public()
-	case *mldsa65.PrivateKey:
+	case *mldsa.PrivateKey:
 		ret.Key = key.Public()
 	default:
 		return JSONWebKey{} // returning invalid key
@@ -565,9 +555,14 @@ func (k *JSONWebKey) Valid() bool {
 		if len(key) != 64 {
 			return false
 		}
-	case *mldsa65.PublicKey, *mldsa65.PrivateKey:
-		// circl ML-DSA-65 structs are opaque; zero-value safety is
-		// enforced at Unmarshal time via circl, not here.
+	case *mldsa.PublicKey:
+		if len(key.Bytes()) == 0 {
+			return false
+		}
+	case *mldsa.PrivateKey:
+		if len(key.Bytes()) != mldsa.PrivateKeySize {
+			return false
+		}
 	default:
 		return false
 	}
@@ -1049,66 +1044,4 @@ func validateEd25519PublicKey(publicKey ed25519.PublicKey) error {
 	}
 
 	return nil
-}
-
-// --- ML-DSA-65 (AKP) ------------------------------------------------------
-
-// mldsa65PublicKey parses the rawJSONWebKey's `pub` member as an
-// ML-DSA-65 public key. Expects kty="AKP", alg="ML-DSA-65".
-func (key rawJSONWebKey) mldsa65PublicKey() (*mldsa65.PublicKey, error) {
-	if key.Pub == nil {
-		return nil, errors.New("go-jose/go-jose: invalid AKP/ML-DSA-65 public key: missing 'pub'")
-	}
-	pub := new(mldsa65.PublicKey)
-	if err := pub.UnmarshalBinary(key.Pub.bytes()); err != nil {
-		return nil, fmt.Errorf("go-jose/go-jose: decode AKP/ML-DSA-65 public key: %w", err)
-	}
-	return pub, nil
-}
-
-// mldsa65PrivateKey parses both `priv` and `pub`; circl's ML-DSA
-// private key is self-contained (no separate public half required),
-// but AKP keys carry `pub` too so we accept and ignore it.
-func (key rawJSONWebKey) mldsa65PrivateKey() (*mldsa65.PrivateKey, error) {
-	if key.Priv == nil {
-		return nil, errors.New("go-jose/go-jose: invalid AKP/ML-DSA-65 private key: missing 'priv'")
-	}
-	priv := new(mldsa65.PrivateKey)
-	if err := priv.UnmarshalBinary(key.Priv.bytes()); err != nil {
-		return nil, fmt.Errorf("go-jose/go-jose: decode AKP/ML-DSA-65 private key: %w", err)
-	}
-	return priv, nil
-}
-
-// fromMLDSA65PublicKey constructs a rawJSONWebKey for marshalling.
-// The `alg` member on the JWK is load-bearing: downstream dispatch
-// (and the thumbprint) use it to disambiguate AKP algorithms.
-func fromMLDSA65PublicKey(pub *mldsa65.PublicKey) (*rawJSONWebKey, error) {
-	raw, err := pub.MarshalBinary()
-	if err != nil {
-		return nil, fmt.Errorf("go-jose/go-jose: marshal AKP/ML-DSA-65 public key: %w", err)
-	}
-	return &rawJSONWebKey{
-		Kty: "AKP",
-		Alg: string(MLDSA65),
-		Pub: newBuffer(raw),
-	}, nil
-}
-
-func fromMLDSA65PrivateKey(priv *mldsa65.PrivateKey) (*rawJSONWebKey, error) {
-	raw := &rawJSONWebKey{
-		Kty: "AKP",
-		Alg: string(MLDSA65),
-	}
-	privBytes, err := priv.MarshalBinary()
-	if err != nil {
-		return nil, fmt.Errorf("go-jose/go-jose: marshal AKP/ML-DSA-65 private key: %w", err)
-	}
-	raw.Priv = newBuffer(privBytes)
-	pubBytes, err := priv.Public().(*mldsa65.PublicKey).MarshalBinary()
-	if err != nil {
-		return nil, fmt.Errorf("go-jose/go-jose: marshal AKP/ML-DSA-65 public half: %w", err)
-	}
-	raw.Pub = newBuffer(pubBytes)
-	return raw, nil
 }

@@ -20,12 +20,12 @@ import (
 	"bytes"
 	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/rsa"
 	"encoding/base64"
 	"errors"
 	"fmt"
 
-	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"github.com/go-jose/go-jose/v4/json"
 )
 
@@ -197,11 +197,11 @@ func newVerifier(verificationKey interface{}) (payloadVerifier, error) {
 		return &edEncrypterVerifier{
 			publicKey: verificationKey,
 		}, nil
-	case *mldsa65.PublicKey:
+	case *mldsa.PublicKey:
 		if verificationKey == nil {
 			return nil, errInvalidVerificationKey
 		}
-		return &mldsa65Verifier{publicKey: verificationKey}, nil
+		return &mldsaVerifier{publicKey: verificationKey}, nil
 	case *rsa.PublicKey:
 		if verificationKey == nil {
 			return nil, errInvalidVerificationKey
@@ -248,8 +248,8 @@ func makeJWSRecipient(alg SignatureAlgorithm, signingKey interface{}) (recipient
 	switch signingKey := signingKey.(type) {
 	case ed25519.PrivateKey:
 		return newEd25519Signer(alg, signingKey)
-	case *mldsa65.PrivateKey:
-		return newMLDSA65Signer(alg, signingKey)
+	case *mldsa.PrivateKey:
+		return newMLDSASigner(alg, signingKey)
 	case *rsa.PrivateKey:
 		return newRSASigner(alg, signingKey)
 	case *ecdsa.PrivateKey:
